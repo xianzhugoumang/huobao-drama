@@ -3,7 +3,7 @@
  */
 import { Hono } from 'hono'
 import { createAgent, validAgentTypes } from '../agents/index.js'
-import { success, badRequest } from '../utils/response.js'
+import { success, badRequest, serverError } from '../utils/response.js'
 import { logTaskError, logTaskPayload, logTaskProgress, logTaskStart, logTaskSuccess } from '../utils/task-logger.js'
 
 const app = new Hono()
@@ -44,15 +44,15 @@ app.post('/:type/chat', async (c) => {
     return badRequest(c, 'drama_id and episode_id are required')
   }
 
-  const agent = createAgent(agentType, episode_id, drama_id)
-  if (!agent) {
-    logTaskError('Agent', agentType, { reason: 'agent not found' })
-    return badRequest(c, 'Agent not found')
-  }
-
   const startTime = performance.now()
 
   try {
+    const agent = createAgent(agentType, episode_id, drama_id)
+    if (!agent) {
+      logTaskError('Agent', agentType, { reason: 'agent not found', phase: 'init' })
+      return badRequest(c, 'Agent not found')
+    }
+
     const result = await agent.generate(
       [{ role: 'user', content: message }],
       { maxSteps: 20 },
@@ -88,9 +88,12 @@ app.post('/:type/chat', async (c) => {
     })
   } catch (err: any) {
     const elapsed = ((performance.now() - startTime) / 1000).toFixed(1)
-    logTaskError('Agent', agentType, { elapsedSeconds: elapsed, error: err.message })
+    const phase = err?.message?.includes('config') || err?.message?.includes('model')
+      ? 'init'
+      : 'generate'
+    logTaskError('Agent', agentType, { elapsedSeconds: elapsed, phase, error: err.message })
     console.error(err.stack || err)
-    return badRequest(c, err.message || 'Agent execution failed')
+    return serverError(c, err.message || 'Agent execution failed')
   }
 })
 
